@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MergePDF</title>
+<link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%235a8cff'/><stop offset='1' stop-color='%23825ae6'/></linearGradient></defs><rect x='3' y='3' width='58' height='58' rx='14' fill='url(%23g)'/><rect x='14' y='16' width='26' height='32' rx='3' fill='%23ebf0ff'/><rect x='24' y='22' width='26' height='32' rx='3' fill='%23fff'/><polygon points='50,22 50,28 44,22' fill='%23d0d8f0'/></svg>">
+<script src="pdf-lib.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", "Microsoft JhengHei", sans-serif;
+    margin: 0; padding: 24px;
+    background: #f5f6fa; color: #222;
+  }
+  .container {
+    max-width: 720px; margin: 0 auto;
+    background: #fff; border-radius: 12px;
+    padding: 24px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+  }
+  .header {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    gap: 12px; margin-bottom: 18px;
+  }
+  .header-text h1 { margin: 0 0 4px; font-size: 22px; }
+  .subtitle { color: #888; font-size: 13px; margin: 0; }
+  .lang-toggle {
+    flex-shrink: 0;
+    background: #f0f2f8; border: 1px solid #d8dbe3;
+    border-radius: 6px; padding: 4px 10px;
+    cursor: pointer; font-size: 12px; color: #555;
+    min-width: 36px;
+  }
+  .lang-toggle:hover { background: #e2e5ee; }
+
+  .dropzone {
+    display: block;
+    border: 2px dashed #c7cbd6;
+    border-radius: 10px;
+    padding: 32px 16px;
+    text-align: center;
+    color: #666;
+    cursor: pointer;
+    transition: all .15s;
+    margin-bottom: 16px;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: #4a7dff;
+    background: #eef3ff;
+    color: #4a7dff;
+  }
+  .dropzone strong { display: block; font-size: 15px; margin-bottom: 4px; }
+  .dropzone span { font-size: 12px; }
+
+  .file-list {
+    list-style: none; padding: 0; margin: 0 0 16px;
+    border: 1px solid #e6e8ef; border-radius: 8px;
+    max-height: 320px; overflow-y: auto;
+    --empty-text: "No PDFs added yet";
+  }
+  .file-list:empty::before {
+    content: var(--empty-text);
+    display: block; padding: 20px; text-align: center;
+    color: #aaa; font-size: 13px;
+  }
+  .file-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid #f0f1f5;
+    cursor: grab;
+    user-select: none;
+    background: #fff;
+    transition: background .1s;
+  }
+  .file-item:active { cursor: grabbing; }
+  .file-item:last-child { border-bottom: none; }
+  .file-item.dragging { opacity: 0.35; }
+  .file-item.drop-above { box-shadow: inset 0 2px 0 0 #4a7dff; }
+  .file-item.drop-below { box-shadow: inset 0 -2px 0 0 #4a7dff; }
+  .drag-handle {
+    color: #c0c4cf; font-size: 16px; line-height: 1;
+    padding: 0 2px; cursor: grab;
+  }
+  .file-index {
+    color: #888; font-size: 12px; min-width: 22px;
+    font-variant-numeric: tabular-nums;
+  }
+  .file-name {
+    flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 14px;
+  }
+  .file-size { color: #999; font-size: 12px; margin-right: 4px; }
+  .icon-btn {
+    background: none; border: 1px solid #d8dbe3;
+    border-radius: 6px; padding: 4px 8px;
+    cursor: pointer; font-size: 12px; color: #555;
+  }
+  .icon-btn:hover { background: #f0f2f8; }
+  .icon-btn:disabled { opacity: .3; cursor: not-allowed; }
+
+  .actions { display: flex; gap: 10px; align-items: center; }
+  .btn {
+    padding: 10px 18px; border-radius: 8px; border: none;
+    cursor: pointer; font-size: 14px; font-weight: 500;
+    transition: all .15s;
+  }
+  .btn-primary { background: #4a7dff; color: #fff; }
+  .btn-primary:hover { background: #3a6ae6; }
+  .btn-primary:disabled { background: #b8c5e8; cursor: not-allowed; }
+  .btn-secondary { background: #eef0f5; color: #444; }
+  .btn-secondary:hover { background: #e2e5ee; }
+  .status { margin-left: auto; font-size: 13px; color: #666; }
+  .status.error { color: #d93025; }
+  .status.success { color: #1e8e3e; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div class="header-text">
+      <h1 data-i18n="title">MergePDF</h1>
+      <div class="subtitle" data-i18n="subtitle">Files are processed locally; nothing is uploaded.</div>
+    </div>
+    <button class="lang-toggle" id="langToggle" type="button" data-i18n="lang_toggle">中</button>
+  </div>
+
+  <label class="dropzone" id="dropzone">
+    <input type="file" id="filePicker" accept="application/pdf" multiple hidden>
+    <strong data-i18n="drop_main">Click to choose PDFs, or drag files here</strong>
+    <span data-i18n="drop_hint">Pick multiple files at once. The list order is the merge order.</span>
+  </label>
+
+  <ul class="file-list" id="fileList"></ul>
+
+  <div class="actions">
+    <button class="btn btn-primary" id="mergeBtn" data-i18n="merge" disabled>Merge & Save</button>
+    <button class="btn btn-secondary" id="clearBtn" data-i18n="clear" disabled>Clear</button>
+    <span class="status" id="status"></span>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const _filePicker = document.getElementById("filePicker");
+  const _dropzone = document.getElementById("dropzone");
+  const _fileList = document.getElementById("fileList");
+  const _mergeBtn = document.getElementById("mergeBtn");
+  const _clearBtn = document.getElementById("clearBtn");
+  const _status = document.getElementById("status");
+  const _langToggle = document.getElementById("langToggle");
+
+  // State: ordered list of File objects awaiting merge.
+  const _files = [];
+
+  // i18n strings. Functions return formatted text; plain strings are static.
+  const _translations = {
+    en: {
+      title: "MergePDF",
+      subtitle: "Files are processed locally; nothing is uploaded.",
+      drop_main: "Click to choose PDFs, or drag files here",
+      drop_hint: "Pick multiple files at once. The list order is the merge order.",
+      empty: "No PDFs added yet",
+      merge: "Merge & Save",
+      clear: "Clear",
+      drag_title: "Drag to reorder",
+      remove_title: "Remove",
+      merging: "Merging...",
+      added: function (n) { return n + " file" + (n === 1 ? "" : "s") + " added"; },
+      added_skipped: function (a, s) {
+        return "Added " + a + ", skipped " + s + " (non-PDF or duplicate)";
+      },
+      done: function (name) { return "Merged successfully. Saved: " + name; },
+      cancelled: "Save cancelled",
+      failed: function (msg) { return "Merge failed: " + msg; },
+      lang_toggle: "中",
+    },
+    zh: {
+      title: "PDF 合併工具",
+      subtitle: "檔案在本地處理,不會上傳到任何伺服器",
+      drop_main: "點此選擇 PDF,或將檔案拖曳到這裡",
+      drop_hint: "可一次選擇多個檔案,清單由上至下為合併順序",
+      empty: "尚未加入任何 PDF",
+      merge: "合併並下載",
+      clear: "清空",
+      drag_title: "拖動排序",
+      remove_title: "移除",
+      merging: "合併中...",
+      added: function (n) { return "已加入 " + n + " 個檔案"; },
+      added_skipped: function (a, s) {
+        return "已加入 " + a + " 個,跳過 " + s + " 個(非 PDF 或重複)";
+      },
+      done: function (name) { return "合併完成,已儲存:" + name; },
+      cancelled: "已取消儲存",
+      failed: function (msg) { return "合併失敗:" + msg; },
+      lang_toggle: "EN",
+    },
+  };
+
+  let _lang = "en";
+  let _lastStatus = null;  // { key, args, kind } so we can re-translate on toggle.
+
+  function _t(key) {
+    return _translations[_lang][key];
+  }
+
+  function _applyLang() {
+    document.documentElement.lang = (_lang === "zh") ? "zh-Hant" : "en";
+    document.title = _t("title");
+    document.querySelectorAll("[data-i18n]").forEach(function (node) {
+      node.textContent = _t(node.dataset.i18n);
+    });
+    _fileList.style.setProperty("--empty-text", '"' + _t("empty") + '"');
+    // Preserve current status across the rerender (renderList resets it).
+    const prev = _lastStatus;
+    _renderList();
+    if (prev) _setStatusFromKey(prev.key, prev.args, prev.kind);
+  }
+
+  function _formatSize(bytes) {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  }
+
+  function _setStatus(text, kind) {
+    _status.textContent = text || "";
+    _status.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function _setStatusFromKey(key, args, kind) {
+    if (!key) {
+      _lastStatus = null;
+      _setStatus("", null);
+      return;
+    }
+    _lastStatus = { key: key, args: args || [], kind: kind || null };
+    const value = _t(key);
+    const text = (typeof value === "function") ? value.apply(null, args || []) : value;
+    _setStatus(text, kind);
+  }
+
+  // Tracks index of currently dragged item.
+  let _draggingIndex = null;
+
+  function _renderList() {
+    _fileList.innerHTML = "";
+    _files.forEach(function (file, index) {
+      const item = document.createElement("li");
+      item.className = "file-item";
+      item.draggable = true;
+      item.dataset.index = String(index);
+
+      const handle = document.createElement("span");
+      handle.className = "drag-handle";
+      handle.textContent = "⋮⋮";
+      handle.title = _t("drag_title");
+
+      const indexLabel = document.createElement("span");
+      indexLabel.className = "file-index";
+      indexLabel.textContent = (index + 1) + ".";
+
+      const nameLabel = document.createElement("span");
+      nameLabel.className = "file-name";
+      nameLabel.textContent = file.name;
+      nameLabel.title = file.name;
+
+      const sizeLabel = document.createElement("span");
+      sizeLabel.className = "file-size";
+      sizeLabel.textContent = _formatSize(file.size);
+
+      const removeBtn = document.createElement("button");
+      removeBtn.className = "icon-btn";
+      removeBtn.textContent = "✕";
+      removeBtn.title = _t("remove_title");
+      removeBtn.draggable = false;
+      removeBtn.addEventListener("click", function (event) {
+        event.stopPropagation();
+        _remove(index);
+      });
+
+      item.addEventListener("dragstart", function (event) {
+        _draggingIndex = index;
+        item.classList.add("dragging");
+        event.dataTransfer.effectAllowed = "move";
+        // Setting any payload makes Firefox initiate the drag properly.
+        event.dataTransfer.setData("text/plain", String(index));
+      });
+      item.addEventListener("dragend", function () {
+        _draggingIndex = null;
+        item.classList.remove("dragging");
+        _clearDropIndicators();
+      });
+      item.addEventListener("dragover", function (event) {
+        if (_draggingIndex === null || _draggingIndex === index) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        _clearDropIndicators();
+        const rect = item.getBoundingClientRect();
+        const isAbove = (event.clientY - rect.top) < rect.height / 2;
+        item.classList.add(isAbove ? "drop-above" : "drop-below");
+      });
+      item.addEventListener("dragleave", function () {
+        item.classList.remove("drop-above", "drop-below");
+      });
+      item.addEventListener("drop", function (event) {
+        event.preventDefault();
+        if (_draggingIndex === null || _draggingIndex === index) return;
+        const rect = item.getBoundingClientRect();
+        const isAbove = (event.clientY - rect.top) < rect.height / 2;
+        let target = isAbove ? index : index + 1;
+        const source = _draggingIndex;
+        const moved = _files.splice(source, 1)[0];
+        if (source < target) target -= 1;
+        _files.splice(target, 0, moved);
+        _draggingIndex = null;
+        _clearDropIndicators();
+        _renderList();
+      });
+
+      item.appendChild(handle);
+      item.appendChild(indexLabel);
+      item.appendChild(nameLabel);
+      item.appendChild(sizeLabel);
+      item.appendChild(removeBtn);
+      _fileList.appendChild(item);
+    });
+
+    const hasFiles = _files.length > 0;
+    _mergeBtn.disabled = _files.length < 2;
+    _clearBtn.disabled = !hasFiles;
+    if (hasFiles) _setStatusFromKey("added", [_files.length]);
+    else _setStatusFromKey(null);
+  }
+
+  function _clearDropIndicators() {
+    const items = _fileList.querySelectorAll(".file-item");
+    items.forEach(function (node) {
+      node.classList.remove("drop-above", "drop-below");
+    });
+  }
+
+  function _addFiles(fileList) {
+    let added = 0;
+    let skipped = 0;
+    for (let index = 0; index < fileList.length; index++) {
+      const file = fileList[index];
+      if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) {
+        skipped++;
+        continue;
+      }
+      // Deduplicate by name + size (good enough for local file picks).
+      const duplicate = _files.some(function (existing) {
+        return existing.name === file.name && existing.size === file.size;
+      });
+      if (duplicate) { skipped++; continue; }
+      _files.push(file);
+      added++;
+    }
+    _renderList();
+    if (skipped > 0) {
+      _setStatusFromKey("added_skipped", [added, skipped]);
+    }
+  }
+
+  function _remove(index) {
+    _files.splice(index, 1);
+    _renderList();
+  }
+
+  function _clear() {
+    _files.length = 0;
+    _renderList();
+  }
+
+  async function _saveBytes(bytes, suggestedName) {
+    if ("showSaveFilePicker" in window) {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: suggestedName,
+        types: [{
+          description: "PDF",
+          accept: { "application/pdf": [".pdf"] },
+        }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bytes);
+      await writable.close();
+      return handle.name;
+    }
+    // Fallback: trigger a normal browser download.
+    const blob = new Blob([bytes], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = suggestedName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    return suggestedName;
+  }
+
+  async function _merge() {
+    if (_files.length < 2) return;
+    _mergeBtn.disabled = true;
+    _setStatusFromKey("merging");
+
+    try {
+      const merged = await PDFLib.PDFDocument.create();
+      for (let index = 0; index < _files.length; index++) {
+        const buffer = await _files[index].arrayBuffer();
+        const source = await PDFLib.PDFDocument.load(buffer, {
+          ignoreEncryption: true,
+        });
+        const pages = await merged.copyPages(source, source.getPageIndices());
+        for (const page of pages) merged.addPage(page);
+      }
+      const bytes = await merged.save();
+      const savedName = await _saveBytes(bytes, "merged.pdf");
+      _setStatusFromKey("done", [savedName], "success");
+    } catch (error) {
+      if (error && error.name === "AbortError") {
+        _setStatusFromKey("cancelled");
+      } else {
+        console.error(error);
+        _setStatusFromKey("failed", [error.message], "error");
+      }
+    } finally {
+      _mergeBtn.disabled = _files.length < 2;
+    }
+  }
+
+  // File picker.
+  _filePicker.addEventListener("change", function (event) {
+    _addFiles(event.target.files);
+    event.target.value = "";
+  });
+
+  // Drag & drop.
+  _dropzone.addEventListener("dragover", function (event) {
+    event.preventDefault();
+    _dropzone.classList.add("dragover");
+  });
+  _dropzone.addEventListener("dragleave", function () {
+    _dropzone.classList.remove("dragover");
+  });
+  _dropzone.addEventListener("drop", function (event) {
+    event.preventDefault();
+    _dropzone.classList.remove("dragover");
+    if (event.dataTransfer && event.dataTransfer.files) {
+      _addFiles(event.dataTransfer.files);
+    }
+  });
+
+  _mergeBtn.addEventListener("click", _merge);
+  _clearBtn.addEventListener("click", _clear);
+  _langToggle.addEventListener("click", function () {
+    _lang = (_lang === "en") ? "zh" : "en";
+    _applyLang();
+  });
+
+  _applyLang();
+})();
+</script>
+</body>
+</html>
