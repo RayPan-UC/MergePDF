@@ -14,7 +14,7 @@ A lightweight desktop PDF merger — fully offline, drag to reorder.
 
 ## Quick start
 
-1. Download `MergePDF.exe` from [`dist/`](dist/) (or grab the latest [Release](../../releases)).
+1. Download [`MergePDF.exe`](MergePDF.exe) (or grab the latest [Release](../../releases)).
 2. Double-click to launch.
 3. Drop or pick your PDFs, drag to reorder, then click **Merge & Save**.
 
@@ -24,14 +24,18 @@ A lightweight desktop PDF merger — fully offline, drag to reorder.
 
 Requirements: Python 3.10+, Windows.
 
+All source files live under [`scripts/`](scripts/). Run the commands from inside that folder:
+
 ```bash
+cd scripts
 pip install pywebview pyinstaller pillow
 python generate_icon.py
 python -m PyInstaller --onefile --windowed --name MergePDF --icon icon.ico ^
-  --add-data "pdf_merger.html;." --add-data "pdf-lib.min.js;." launcher.py
+  --add-data "pdf_merger.html;." --add-data "pdf-lib.min.js;." ^
+  --distpath .. launcher.py
 ```
 
-The built executable will appear in `dist/MergePDF.exe`.
+The built executable is written to `MergePDF.exe` at the repository root.
 
 ## Tech stack
 
