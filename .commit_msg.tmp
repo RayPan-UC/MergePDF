@@ -1,9 +1,0 @@
-Allow single-file save and manual DPI entry
-
-- Merge button is now enabled with one or more files; previously
-  required two. Single-file mode is useful for rasterizing one PDF
-  to a smaller copy.
-- DPI value is now an editable number input next to the slider.
-  Slider and input stay in sync; out-of-range typed values are
-  clamped to 50-300 on commit.
-- Slider step changed from 10 to 1 for finer control.
