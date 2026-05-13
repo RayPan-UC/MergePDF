@@ -64,10 +64,21 @@
     background: #4a7dff; cursor: pointer;
     border: 2px solid #fff; box-shadow: 0 0 0 1px #4a7dff;
   }
-  .dpi-value {
+  .dpi-input {
+    width: 56px; text-align: right;
+    border: 1px solid #d8dbe3; border-radius: 4px;
+    padding: 2px 6px; font-size: 13px;
     font-variant-numeric: tabular-nums;
-    min-width: 56px; text-align: right; color: #444;
+    color: #333;
   }
+  .dpi-input:focus { outline: none; border-color: #4a7dff; }
+  /* Hide native spinner arrows so the field looks like a clean text field. */
+  .dpi-input::-webkit-outer-spin-button,
+  .dpi-input::-webkit-inner-spin-button {
+    -webkit-appearance: none; margin: 0;
+  }
+  .dpi-input[type="number"] { -moz-appearance: textfield; }
+  .dpi-unit { color: #666; font-size: 12px; }
   .settings-note { margin-top: 10px; color: #888; font-size: 12px; }
 
   .dropzone {
@@ -173,8 +184,9 @@
     </div>
     <div class="settings-row" id="dpiRow">
       <span data-i18n="resolution_label">Resolution</span>
-      <input type="range" id="dpiSlider" class="dpi-slider" min="50" max="300" step="10" value="150">
-      <span class="dpi-value" id="dpiValue">150 DPI</span>
+      <input type="range" id="dpiSlider" class="dpi-slider" min="50" max="300" step="1" value="150">
+      <input type="number" id="dpiInput" class="dpi-input" min="50" max="300" step="1" value="150">
+      <span class="dpi-unit" data-i18n="dpi_unit">DPI</span>
     </div>
     <div class="settings-note" data-i18n="rasterize_note">Text will be converted to images and won't be selectable.</div>
   </div>
@@ -209,8 +221,10 @@
   const _settingsPanel = document.getElementById("settingsPanel");
   const _rasterizeToggle = document.getElementById("rasterizeToggle");
   const _dpiSlider = document.getElementById("dpiSlider");
-  const _dpiValue = document.getElementById("dpiValue");
+  const _dpiInput = document.getElementById("dpiInput");
   const _dpiRow = document.getElementById("dpiRow");
+  const DPI_MIN = 50;
+  const DPI_MAX = 300;
 
   // State: ordered list of File objects awaiting merge.
   const _files = [];
@@ -300,15 +314,16 @@
       node.title = _t(node.dataset.i18nTitle);
     });
     _fileList.style.setProperty("--empty-text", '"' + _t("empty") + '"');
-    _updateDpiLabel();
     // Preserve current status across the rerender (renderList resets it).
     const prev = _lastStatus;
     _renderList();
     if (prev) _setStatusFromKey(prev.key, prev.args, prev.kind);
   }
 
-  function _updateDpiLabel() {
-    _dpiValue.textContent = _settings.dpi + " " + _t("dpi_unit");
+  function _clampDpi(value) {
+    let n = Math.round(Number(value));
+    if (!isFinite(n)) n = _settings.dpi;
+    return Math.max(DPI_MIN, Math.min(DPI_MAX, n));
   }
 
   function _formatSize(bytes) {
@@ -421,7 +436,7 @@
     });
 
     const hasFiles = _files.length > 0;
-    _mergeBtn.disabled = _files.length < 2;
+    _mergeBtn.disabled = !hasFiles;
     _clearBtn.disabled = !hasFiles;
     if (hasFiles) _setStatusFromKey("added", [_files.length]);
     else _setStatusFromKey(null);
@@ -557,7 +572,7 @@
   }
 
   async function _merge() {
-    if (_files.length < 2) return;
+    if (_files.length < 1) return;
     _mergeBtn.disabled = true;
     _setStatusFromKey("merging");
 
@@ -575,7 +590,7 @@
         _setStatusFromKey("failed", [error.message], "error");
       }
     } finally {
-      _mergeBtn.disabled = _files.length < 2;
+      _mergeBtn.disabled = _files.length < 1;
     }
   }
 
@@ -624,7 +639,24 @@
   });
   _dpiSlider.addEventListener("input", function () {
     _settings.dpi = Number(_dpiSlider.value);
-    _updateDpiLabel();
+    _dpiInput.value = String(_settings.dpi);
+  });
+  // Live mirror: typing valid in-range values updates the slider; we only
+  // clamp on commit so the user can finish typing "175" without "1" being
+  // snapped to 50.
+  _dpiInput.addEventListener("input", function () {
+    const raw = _dpiInput.value;
+    if (raw === "") return;
+    const n = Number(raw);
+    if (isFinite(n) && n >= DPI_MIN && n <= DPI_MAX) {
+      _settings.dpi = Math.round(n);
+      _dpiSlider.value = String(_settings.dpi);
+    }
+  });
+  _dpiInput.addEventListener("change", function () {
+    _settings.dpi = _clampDpi(_dpiInput.value);
+    _dpiInput.value = String(_settings.dpi);
+    _dpiSlider.value = String(_settings.dpi);
   });
 
   _applyRasterizeState();
