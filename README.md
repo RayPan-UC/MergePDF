@@ -31,7 +31,10 @@ cd scripts
 pip install pywebview pyinstaller pillow
 python generate_icon.py
 python -m PyInstaller --onefile --windowed --name MergePDF --icon icon.ico ^
-  --add-data "pdf_merger.html;." --add-data "pdf-lib.min.js;." ^
+  --add-data "pdf_merger.html;." ^
+  --add-data "pdf-lib.min.js;." ^
+  --add-data "pdf.min.js;." ^
+  --add-data "pdf.worker.min.js;." ^
   --distpath .. launcher.py
 ```
 

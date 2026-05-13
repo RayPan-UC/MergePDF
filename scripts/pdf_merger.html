@@ -5,6 +5,7 @@
 <title>MergePDF</title>
 <link rel="icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='%235a8cff'/><stop offset='1' stop-color='%23825ae6'/></linearGradient></defs><rect x='3' y='3' width='58' height='58' rx='14' fill='url(%23g)'/><rect x='14' y='16' width='26' height='32' rx='3' fill='%23ebf0ff'/><rect x='24' y='22' width='26' height='32' rx='3' fill='%23fff'/><polygon points='50,22 50,28 44,22' fill='%23d0d8f0'/></svg>">
 <script src="pdf-lib.min.js"></script>
+<script src="pdf.min.js"></script>
 <style>
   * { box-sizing: border-box; }
   body {
@@ -24,14 +25,50 @@
   }
   .header-text h1 { margin: 0 0 4px; font-size: 22px; }
   .subtitle { color: #888; font-size: 13px; margin: 0; }
-  .lang-toggle {
-    flex-shrink: 0;
+  .header-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .lang-toggle, .settings-toggle {
     background: #f0f2f8; border: 1px solid #d8dbe3;
     border-radius: 6px; padding: 4px 10px;
     cursor: pointer; font-size: 12px; color: #555;
     min-width: 36px;
   }
-  .lang-toggle:hover { background: #e2e5ee; }
+  .lang-toggle:hover, .settings-toggle:hover { background: #e2e5ee; }
+  .settings-toggle { font-size: 14px; line-height: 1; padding: 4px 8px; }
+  .settings-toggle.active { background: #4a7dff; color: #fff; border-color: #4a7dff; }
+
+  .settings-panel {
+    display: none;
+    background: #f8f9fc;
+    border: 1px solid #e6e8ef;
+    border-radius: 8px;
+    padding: 14px 16px;
+    margin-bottom: 16px;
+    font-size: 13px;
+  }
+  .settings-panel.open { display: block; }
+  .settings-row { display: flex; align-items: center; gap: 8px; }
+  .settings-row + .settings-row { margin-top: 10px; }
+  .settings-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .settings-row input[type="checkbox"] { cursor: pointer; }
+  .settings-row.disabled { opacity: .45; pointer-events: none; }
+  .dpi-slider {
+    flex: 1;
+    -webkit-appearance: none; appearance: none;
+    height: 4px; border-radius: 2px;
+    background: #d8dbe3;
+    cursor: pointer;
+  }
+  .dpi-slider::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 16px; height: 16px; border-radius: 50%;
+    background: #4a7dff; cursor: pointer;
+    border: 2px solid #fff; box-shadow: 0 0 0 1px #4a7dff;
+  }
+  .dpi-value {
+    font-variant-numeric: tabular-nums;
+    min-width: 56px; text-align: right; color: #444;
+  }
+  .settings-note { margin-top: 10px; color: #888; font-size: 12px; }
 
   .dropzone {
     display: block;
@@ -121,7 +158,25 @@
       <h1 data-i18n="title">MergePDF</h1>
       <div class="subtitle" data-i18n="subtitle">Files are processed locally; nothing is uploaded.</div>
     </div>
-    <button class="lang-toggle" id="langToggle" type="button" data-i18n="lang_toggle">中</button>
+    <div class="header-actions">
+      <button class="settings-toggle" id="settingsToggle" type="button" data-i18n-title="settings_title" title="Settings">⚙</button>
+      <button class="lang-toggle" id="langToggle" type="button" data-i18n="lang_toggle">中</button>
+    </div>
+  </div>
+
+  <div class="settings-panel" id="settingsPanel">
+    <div class="settings-row">
+      <label>
+        <input type="checkbox" id="rasterizeToggle">
+        <span data-i18n="rasterize_label">Rasterize to reduce file size</span>
+      </label>
+    </div>
+    <div class="settings-row" id="dpiRow">
+      <span data-i18n="resolution_label">Resolution</span>
+      <input type="range" id="dpiSlider" class="dpi-slider" min="50" max="300" step="10" value="150">
+      <span class="dpi-value" id="dpiValue">150 DPI</span>
+    </div>
+    <div class="settings-note" data-i18n="rasterize_note">Text will be converted to images and won't be selectable.</div>
   </div>
 
   <label class="dropzone" id="dropzone">
@@ -150,9 +205,23 @@
   const _clearBtn = document.getElementById("clearBtn");
   const _status = document.getElementById("status");
   const _langToggle = document.getElementById("langToggle");
+  const _settingsToggle = document.getElementById("settingsToggle");
+  const _settingsPanel = document.getElementById("settingsPanel");
+  const _rasterizeToggle = document.getElementById("rasterizeToggle");
+  const _dpiSlider = document.getElementById("dpiSlider");
+  const _dpiValue = document.getElementById("dpiValue");
+  const _dpiRow = document.getElementById("dpiRow");
 
   // State: ordered list of File objects awaiting merge.
   const _files = [];
+
+  // Settings state.
+  const _settings = { rasterize: false, dpi: 150 };
+
+  // PDF.js worker config — file lives alongside this HTML.
+  if (window.pdfjsLib) {
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "pdf.worker.min.js";
+  }
 
   // i18n strings. Functions return formatted text; plain strings are static.
   const _translations = {
@@ -167,6 +236,9 @@
       drag_title: "Drag to reorder",
       remove_title: "Remove",
       merging: "Merging...",
+      rasterizing: function (cur, total) {
+        return "Rasterizing page " + cur + " / " + total + "...";
+      },
       added: function (n) { return n + " file" + (n === 1 ? "" : "s") + " added"; },
       added_skipped: function (a, s) {
         return "Added " + a + ", skipped " + s + " (non-PDF or duplicate)";
@@ -175,6 +247,11 @@
       cancelled: "Save cancelled",
       failed: function (msg) { return "Merge failed: " + msg; },
       lang_toggle: "中",
+      settings_title: "Settings",
+      rasterize_label: "Rasterize to reduce file size",
+      rasterize_note: "Text will be converted to images and won't be selectable.",
+      resolution_label: "Resolution",
+      dpi_unit: "DPI",
     },
     zh: {
       title: "PDF 合併工具",
@@ -187,6 +264,9 @@
       drag_title: "拖動排序",
       remove_title: "移除",
       merging: "合併中...",
+      rasterizing: function (cur, total) {
+        return "重新渲染中 " + cur + " / " + total + "...";
+      },
       added: function (n) { return "已加入 " + n + " 個檔案"; },
       added_skipped: function (a, s) {
         return "已加入 " + a + " 個,跳過 " + s + " 個(非 PDF 或重複)";
@@ -195,6 +275,11 @@
       cancelled: "已取消儲存",
       failed: function (msg) { return "合併失敗:" + msg; },
       lang_toggle: "EN",
+      settings_title: "設定",
+      rasterize_label: "降低解析度以縮小檔案",
+      rasterize_note: "文字會被轉成圖片,無法選取與搜尋",
+      resolution_label: "解析度",
+      dpi_unit: "DPI",
     },
   };
 
@@ -211,11 +296,19 @@
     document.querySelectorAll("[data-i18n]").forEach(function (node) {
       node.textContent = _t(node.dataset.i18n);
     });
+    document.querySelectorAll("[data-i18n-title]").forEach(function (node) {
+      node.title = _t(node.dataset.i18nTitle);
+    });
     _fileList.style.setProperty("--empty-text", '"' + _t("empty") + '"');
+    _updateDpiLabel();
     // Preserve current status across the rerender (renderList resets it).
     const prev = _lastStatus;
     _renderList();
     if (prev) _setStatusFromKey(prev.key, prev.args, prev.kind);
+  }
+
+  function _updateDpiLabel() {
+    _dpiValue.textContent = _settings.dpi + " " + _t("dpi_unit");
   }
 
   function _formatSize(bytes) {
@@ -401,22 +494,77 @@
     return suggestedName;
   }
 
+  // Re-renders each page through PDF.js at the chosen DPI, then re-embeds
+  // it as a JPEG into a fresh PDF. Reduces size for image-heavy docs at
+  // the cost of selectable text.
+  async function _mergeRasterized(dpi) {
+    const merged = await PDFLib.PDFDocument.create();
+    // Count total pages up front so the progress label is meaningful.
+    let totalPages = 0;
+    const sourceDocs = [];
+    for (let i = 0; i < _files.length; i++) {
+      const buffer = await _files[i].arrayBuffer();
+      const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
+      sourceDocs.push(doc);
+      totalPages += doc.numPages;
+    }
+    let pageIndex = 0;
+    for (const doc of sourceDocs) {
+      for (let p = 1; p <= doc.numPages; p++) {
+        pageIndex++;
+        _setStatusFromKey("rasterizing", [pageIndex, totalPages]);
+        // Let the browser paint the status update between heavy steps.
+        await new Promise(function (resolve) { setTimeout(resolve, 0); });
+        const page = await doc.getPage(p);
+        const originalViewport = page.getViewport({ scale: 1 });
+        const scale = dpi / 72;
+        const renderViewport = page.getViewport({ scale: scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(renderViewport.width);
+        canvas.height = Math.ceil(renderViewport.height);
+        const ctx = canvas.getContext("2d");
+        await page.render({
+          canvasContext: ctx, viewport: renderViewport,
+          background: "white",
+        }).promise;
+        const blob = await new Promise(function (resolve) {
+          canvas.toBlob(resolve, "image/jpeg", 0.85);
+        });
+        const jpegBytes = new Uint8Array(await blob.arrayBuffer());
+        const image = await merged.embedJpg(jpegBytes);
+        const newPage = merged.addPage([originalViewport.width, originalViewport.height]);
+        newPage.drawImage(image, {
+          x: 0, y: 0,
+          width: originalViewport.width,
+          height: originalViewport.height,
+        });
+      }
+    }
+    return merged.save();
+  }
+
+  async function _mergePassthrough() {
+    const merged = await PDFLib.PDFDocument.create();
+    for (let index = 0; index < _files.length; index++) {
+      const buffer = await _files[index].arrayBuffer();
+      const source = await PDFLib.PDFDocument.load(buffer, {
+        ignoreEncryption: true,
+      });
+      const pages = await merged.copyPages(source, source.getPageIndices());
+      for (const page of pages) merged.addPage(page);
+    }
+    return merged.save();
+  }
+
   async function _merge() {
     if (_files.length < 2) return;
     _mergeBtn.disabled = true;
     _setStatusFromKey("merging");
 
     try {
-      const merged = await PDFLib.PDFDocument.create();
-      for (let index = 0; index < _files.length; index++) {
-        const buffer = await _files[index].arrayBuffer();
-        const source = await PDFLib.PDFDocument.load(buffer, {
-          ignoreEncryption: true,
-        });
-        const pages = await merged.copyPages(source, source.getPageIndices());
-        for (const page of pages) merged.addPage(page);
-      }
-      const bytes = await merged.save();
+      const bytes = _settings.rasterize
+        ? await _mergeRasterized(_settings.dpi)
+        : await _mergePassthrough();
       const savedName = await _saveBytes(bytes, "merged.pdf");
       _setStatusFromKey("done", [savedName], "success");
     } catch (error) {
@@ -460,6 +608,26 @@
     _applyLang();
   });
 
+  function _applyRasterizeState() {
+    if (_settings.rasterize) _dpiRow.classList.remove("disabled");
+    else _dpiRow.classList.add("disabled");
+  }
+
+  _settingsToggle.addEventListener("click", function () {
+    const opening = !_settingsPanel.classList.contains("open");
+    _settingsPanel.classList.toggle("open");
+    _settingsToggle.classList.toggle("active", opening);
+  });
+  _rasterizeToggle.addEventListener("change", function () {
+    _settings.rasterize = _rasterizeToggle.checked;
+    _applyRasterizeState();
+  });
+  _dpiSlider.addEventListener("input", function () {
+    _settings.dpi = Number(_dpiSlider.value);
+    _updateDpiLabel();
+  });
+
+  _applyRasterizeState();
   _applyLang();
 })();
 </script>
